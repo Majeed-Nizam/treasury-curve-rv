@@ -1,4 +1,4 @@
-"""Sanity tests. Run with:  python -m pytest -q"""
+"""python -m pytest -q"""
 import numpy as np
 import pandas as pd
 

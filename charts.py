@@ -1,4 +1,4 @@
-"""Charts for the README. Light surface, thin marks, recessive grid."""
+"""The four README charts."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,28 +13,28 @@ import pandas as pd  # noqa: E402
 
 FIG = Path("results/figures")
 
-SURFACE = "#fcfcfb"
-INK = "#0b0b0b"
-INK_2 = "#52514e"
-MUTED = "#898781"
+BG = "#fcfcfb"
+TEXT = "#0b0b0b"
+TEXT_2 = "#52514e"
+GREY = "#898781"
 GRID = "#e1e0d9"
 AXIS = "#c3c2b7"
-BAND = "#f0efec"
-S1, S2, S3 = "#2a78d6", "#eb6834", "#1baf7a"   # categorical slots 1-3, fixed order
+SHADE = "#f0efec"
+BLUE, ORANGE, GREEN = "#2a78d6", "#eb6834", "#1baf7a"
 
 NEAR_ZERO = [("2008-12-16", "2015-12-16"), ("2020-03-16", "2022-03-16")]
 
 plt.rcParams.update({
     "font.family": "DejaVu Sans",
     "font.size": 9,
-    "axes.facecolor": SURFACE,
-    "figure.facecolor": SURFACE,
+    "axes.facecolor": BG,
+    "figure.facecolor": BG,
     "axes.edgecolor": AXIS,
-    "axes.labelcolor": INK_2,
-    "xtick.color": MUTED,
-    "ytick.color": MUTED,
-    "xtick.labelcolor": INK_2,
-    "ytick.labelcolor": INK_2,
+    "axes.labelcolor": TEXT_2,
+    "xtick.color": GREY,
+    "ytick.color": GREY,
+    "xtick.labelcolor": TEXT_2,
+    "ytick.labelcolor": TEXT_2,
     "axes.grid": True,
     "axes.grid.axis": "y",
     "grid.color": GRID,
@@ -43,15 +43,15 @@ plt.rcParams.update({
     "axes.spines.top": False,
     "axes.spines.right": False,
     "legend.frameon": False,
-    "legend.labelcolor": INK,
+    "legend.labelcolor": TEXT,
 })
 
 
 def _frame(title: str, subtitle: str, size=(8, 3.8)):
     fig, ax = plt.subplots(figsize=size)
     fig.subplots_adjust(top=0.80, left=0.08, right=0.97, bottom=0.14)
-    fig.text(0.08, 0.95, title, fontsize=11.5, fontweight="bold", color=INK, ha="left", va="top")
-    fig.text(0.08, 0.885, subtitle, fontsize=9, color=INK_2, ha="left", va="top")
+    fig.text(0.08, 0.95, title, fontsize=11.5, fontweight="bold", color=TEXT, ha="left", va="top")
+    fig.text(0.08, 0.885, subtitle, fontsize=9, color=TEXT_2, ha="left", va="top")
     return fig, ax
 
 
@@ -62,9 +62,9 @@ def _save(fig, name: str):
 
 def _shade_near_zero(ax, label_y=None):
     for s, e in NEAR_ZERO:
-        ax.axvspan(pd.Timestamp(s), pd.Timestamp(e), color=BAND, zorder=0, lw=0)
+        ax.axvspan(pd.Timestamp(s), pd.Timestamp(e), color=SHADE, zorder=0, lw=0)
     if label_y is not None:
-        ax.text(pd.Timestamp("2009-03-01"), label_y, "policy rate near zero", color=MUTED,
+        ax.text(pd.Timestamp("2009-03-01"), label_y, "policy rate near zero", color=GREY,
                 fontsize=8, va="bottom", ha="left")
 
 
@@ -73,7 +73,7 @@ def loadings(full) -> None:
     fig, ax = _frame("How the Treasury curve moves: three factors",
                      "PCA of daily yield changes, 1Y-10Y, 1990-2026. Loading = move at each tenor per unit of the factor.")
     names = {"PC1": "Level", "PC2": "Slope", "PC3": "Curvature"}
-    for pc, col in zip(("PC1", "PC2", "PC3"), (S1, S2, S3)):
+    for pc, col in zip(("PC1", "PC2", "PC3"), (BLUE, ORANGE, GREEN)):
         ax.plot(mats, full.loadings[pc].to_numpy(), color=col, lw=1.8, marker="o", ms=4.5,
                 label=f"{names[pc]} ({pc}, {full.explained[pc]:.1%} of variance)")
     ax.axhline(0, color=AXIS, lw=0.8)
@@ -87,8 +87,8 @@ def loadings(full) -> None:
 def hedge_ratios(roll) -> None:
     fig, ax = _frame("The fly's hedge ratios move with the policy regime",
                      "PCA-neutral 2s5s10s weights, re-estimated monthly on the trailing 3 years (DV01 per $1 of 5Y DV01)")
-    ax.plot(roll.index, roll["a_2Y"], color=S1, lw=1.6, label="2Y wing (a)")
-    ax.plot(roll.index, roll["b_10Y"], color=S2, lw=1.6, label="10Y wing (b)")
+    ax.plot(roll.index, roll["a_2Y"], color=BLUE, lw=1.6, label="2Y wing (a)")
+    ax.plot(roll.index, roll["b_10Y"], color=ORANGE, lw=1.6, label="10Y wing (b)")
     ax.set_ylim(0.2, max(1.0, roll[["a_2Y", "b_10Y"]].max().max() + 0.05))
     _shade_near_zero(ax, label_y=0.22)
     ax.set_ylabel("DV01 ratio")
@@ -101,17 +101,17 @@ def hedge_ratios(roll) -> None:
 def cumulative_pnl(bts: dict, dev_end: str) -> None:
     fig, ax = _frame("Mean reversion on the 2s5s10s fly: worked until 2014, not since",
                      "Cumulative P&L after costs, bp per $1 of belly DV01. Parameters fixed on data up to 2014.")
-    cols = {"PCA-weighted fly": S1, "50/50 fly": S2}
+    cols = {"PCA-weighted fly": BLUE, "50/50 fly": ORANGE}
     for name, bt in bts.items():
         cum = bt["pnl"].cumsum()
         ax.plot(cum.index, cum, color=cols[name], lw=1.5, label=name)
         ax.text(cum.index[-1] + pd.Timedelta(days=60), cum.iloc[-1], f"{cum.iloc[-1]:.0f}",
-                color=INK_2, fontsize=8, va="center")
+                color=TEXT_2, fontsize=8, va="center")
     cut = pd.Timestamp(dev_end)
-    ax.axvline(cut, color=MUTED, lw=0.8)
+    ax.axvline(cut, color=GREY, lw=0.8)
     top = ax.get_ylim()[1]
-    ax.text(cut - pd.Timedelta(days=120), top, "development", color=MUTED, fontsize=8, ha="right", va="top")
-    ax.text(cut + pd.Timedelta(days=120), top, "holdout", color=MUTED, fontsize=8, ha="left", va="top")
+    ax.text(cut - pd.Timedelta(days=120), top, "development", color=GREY, fontsize=8, ha="right", va="top")
+    ax.text(cut + pd.Timedelta(days=120), top, "holdout", color=GREY, fontsize=8, ha="left", va="top")
     ax.axhline(0, color=AXIS, lw=0.8)
     ax.set_ylabel("Cumulative P&L (bp)")
     ax.legend(loc="upper left", fontsize=8.5, bbox_to_anchor=(0.0, 0.93))
@@ -125,12 +125,12 @@ def half_life(roll, z_window: int = 126) -> None:
     fig, ax = _frame("Why it stopped working: the fly stopped snapping back as fast",
                      "Mean-reversion half-life of the PCA fly, trailing 3-year AR(1) estimate (log scale, clipped to 3-1,000 days)")
     hl = roll["fly_half_life_days"].clip(lower=3, upper=1000)
-    ax.plot(hl.index, hl, color=S1, lw=1.6)
+    ax.plot(hl.index, hl, color=BLUE, lw=1.6)
     ax.set_yscale("log")
     ax.set_ylim(2.5, 1300)
     ax.set_yticks([3, 10, 30, 100, 300, 1000], ["3", "10", "30", "100", "300", "1,000"])
-    ax.axhline(z_window, color=INK_2, lw=0.9)
-    ax.text(pd.Timestamp("2003-03-01"), z_window / 1.1, f"{z_window}-day lookback", color=INK_2,
+    ax.axhline(z_window, color=TEXT_2, lw=0.9)
+    ax.text(pd.Timestamp("2003-03-01"), z_window / 1.1, f"{z_window}-day lookback", color=TEXT_2,
             fontsize=8, va="top", ha="left")
     _shade_near_zero(ax)
     ax.set_ylabel("Half-life (trading days)")
@@ -139,7 +139,7 @@ def half_life(roll, z_window: int = 126) -> None:
     _save(fig, "4_half_life.png")
 
 
-def make_all(y, full, roll, bts, grid_dev, dev_end) -> None:
+def make_all(full, roll, bts, dev_end) -> None:
     FIG.mkdir(parents=True, exist_ok=True)
     loadings(full)
     hedge_ratios(roll)

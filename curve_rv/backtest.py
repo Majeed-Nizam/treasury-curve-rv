@@ -1,33 +1,24 @@
 """Walk-forward backtest of a mean-reversion trade on the 2s5s10s fly.
 
-Timeline rules (this is where most backtests go wrong):
+Timing (to avoid look-ahead)
+- The weights (a, b) are refit on the first trading day of each month from the
+  trailing `pca_window` days, then frozen until the next refit. First day rather
+  than last, because you only know a day was the last of the month once the
+  next one arrives.
+- The z-score at close t only uses data up to t and sets the position held
+  overnight, which earns the fly's move from t to t+1.
+- Every change in holdings, refits included, pays `cost_bp` per leg.
+tests/test_backtest.py checks the no-look-ahead part by truncating the data.
 
-1. On the first trading day of each month ("refit date") we estimate the fly
-   weights (a, b) using only the trailing `pca_window` days of data up to that
-   day's close. Those weights are then frozen until the next refit date.
-   (The first trading day is used rather than the last, because on any given day
-   you already know whether it is the first of a new month, but you only know
-   it was the last one after the next day arrives.)
-2. At the close of each day t we compute a z-score of the fly using only data up
-   to and including day t, and decide the position we hold overnight.
-3. That position earns the fly's move from close t to close t+1.
-4. Every change in holdings (entry, exit, or a re-weighting at a refit date)
-   pays a transaction cost.
+Signal. z > entry means the belly is cheap against the wings, so receive the fly
+(position -1, makes money if F falls). z < -entry means pay it (+1). Close when
+z crosses back through `exit`.
 
-So nothing that happens after day t can influence the position held after day t.
-tests/test_backtest.py checks this directly by truncating the data.
-
-Signal: if the fly is more than `entry` standard deviations above its trailing
-mean, it is "cheap" (belly yield too high versus the wings), so we receive it
-(position -1, profits if F falls). If it is more than `entry` below, we pay it
-(position +1). We close when the z-score crosses back through `exit`.
-
-P&L is in bp per $1 of belly DV01. Multiply by the DV01 you would run
-(say $10,000 per bp) to get dollars.
+P&L is in bp per $1 of belly DV01.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -38,7 +29,7 @@ from .pca import pca
 
 @dataclass(frozen=True)
 class Params:
-    # These defaults were fixed before the strategy was run on real data.
+    # defaults fixed before running on real data
     pca_window: int = 756     # ~3 years of daily changes to estimate the weights
     z_window: int = 126       # ~6 months lookback for the fly's mean and std
     entry: float = 1.0        # open when |z| > entry
@@ -68,11 +59,10 @@ def _next_position(pos: int, z: float, entry: float, exit_: float) -> int:
 
 
 def run(yields_bp: pd.DataFrame, params: Params = Params(), pca_tenors=None, legs=LEGS) -> pd.DataFrame:
-    """Run the walk-forward backtest.
+    """yields_bp: daily yields in bp, including the fly legs and the PCA tenors.
 
-    yields_bp:  daily yields in bp, must contain the fly legs and the PCA tenors.
-    Returns one row per trading day from the first refit onwards with the weights
-    in force, the fly level, z-score, position, and gross / cost / net P&L (bp).
+    Returns one row per day from the first refit, with the weights in force, the
+    fly, its z-score, the position and gross/cost/net P&L in bp.
     """
     pca_tenors = list(yields_bp.columns) if pca_tenors is None else list(pca_tenors)
     y = yields_bp.dropna()
@@ -95,30 +85,30 @@ def run(yields_bp: pd.DataFrame, params: Params = Params(), pca_tenors=None, leg
             raise ValueError(f"Unknown weighting {params.weighting!r}")
 
         stop = idx.get_loc(refits[i + 1]) if i + 1 < len(refits) else len(idx)
-        # Fly history with *these* weights, far enough back to fill the z-score window.
+        # fly with these weights, going back far enough to fill the z-score window
         hist = y.iloc[loc + 1 - params.z_window: stop]
         f = fly_level(hist, a, b, legs)
         z = (f - f.rolling(params.z_window).mean()) / f.rolling(params.z_window).std()
         seg = pd.DataFrame({"a": a, "b": b, "fly": f, "z": z}).iloc[params.z_window - 1:]
-        pieces.append(seg)  # days r .. (next refit - 1), decided with weights fixed at r
+        pieces.append(seg)  # days from r up to the next refit
 
     df = pd.concat(pieces)
 
-    # Position decided at each close, sequentially (state depends on yesterday's position).
+    # positions have to be built day by day since each depends on the previous one
     pos, positions = 0, []
     for z in df["z"].to_numpy():
         pos = _next_position(pos, z, params.entry, params.exit)
         positions.append(pos)
     df["position"] = positions
 
-    # Holdings per leg, in DV01 units, with the sign convention P&L = holding * change in yield.
+    # holdings per leg in DV01, sign convention P&L = holding * change in yield
     short, belly, long_ = legs
     hold = pd.DataFrame({
         short: -df["position"] * df["a"],
         belly: df["position"],
         long_: -df["position"] * df["b"],
     })
-    # Gross P&L on day t comes from the holdings chosen at close t-1.
+    # P&L on day t comes from the holdings chosen at close t-1
     day_move = dy.loc[df.index, list(legs)]
     df["pnl_gross"] = (hold.shift(1) * day_move).sum(axis=1, min_count=1).fillna(0.0)
     traded = hold.diff().abs().sum(axis=1)
@@ -150,6 +140,3 @@ def metrics(pnl: pd.Series, position: pd.Series | None = None) -> dict:
         out["trades_per_year"] = entries.sum() / (len(pnl) / 252)
     return out
 
-
-def params_dict(p: Params) -> dict:
-    return asdict(p)

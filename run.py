@@ -15,11 +15,11 @@ import pandas as pd
 
 from curve_rv.backtest import Params, metrics, run
 from curve_rv.data import PCA_TENORS, curve_panel, load_fred
-from curve_rv.fly import LEGS, fly_exposures, fly_level, half_life, pca_neutral_weights  # noqa: F401
+from curve_rv.fly import LEGS, fly_exposures, fly_level, half_life, pca_neutral_weights
 from curve_rv.pca import pca, rolling_pca
 
 OUT = Path("results")
-DEV_END = "2014-12-31"      # parameters were never tuned on anything after this date
+DEV_END = "2014-12-31"      # nothing was tuned on data after this
 START = "1990-01-01"
 
 EPISODES = {
@@ -41,8 +41,8 @@ def split_metrics(bt: pd.DataFrame) -> dict:
 
 
 def exposure_regression(y: pd.DataFrame, bt: pd.DataFrame) -> dict:
-    """Regress the fly's daily move (with the weights in force) on curve level and slope moves.
-    A clean curvature trade should show betas near zero and a low R^2."""
+    """Regress the fly's daily move (weights in force) on level and slope moves.
+    Should give betas near zero and a low R^2 if the fly is really neutral."""
     dy = y.diff().loc[bt.index]
     short, belly, long_ = LEGS
     a, b = bt["a"].shift(1), bt["b"].shift(1)
@@ -68,7 +68,7 @@ def main(csv_paths: list[str]) -> None:
     summary: dict = {"data": {"first_day": str(y.index[0].date()), "last_day": str(y.index[-1].date()),
                               "days": len(y), "tenors": list(PCA_TENORS)}}
 
-    # 1. Full-sample PCA ---------------------------------------------------------------
+    # full-sample PCA
     full = pca(dy)
     full.loadings.to_csv(OUT / "pca_loadings_full_sample.csv")
     a_full, b_full = pca_neutral_weights(full.loadings)
@@ -80,7 +80,7 @@ def main(csv_paths: list[str]) -> None:
         "fly_exposure_5050": fly_exposures(full.loadings, 0.5, 0.5).round(4).to_dict(),
     }
 
-    # PCA by regime: does the factor structure hold up?
+    # PCA by regime, to see if the factors hold up
     regimes = {
         "1990-2007": ("1990-01-01", "2007-12-31"),
         "2009-2015 (near-zero rates)": ("2009-01-01", "2015-11-30"),
@@ -98,14 +98,14 @@ def main(csv_paths: list[str]) -> None:
     reg.to_csv(OUT / "pca_by_regime.csv")
     summary["pca_by_regime"] = reg.round(3).to_dict(orient="index")
 
-    # Rolling 3-year PCA, monthly
+    # rolling 3-year PCA, monthly
     month_starts = dy.index[(dy.index.to_period("M") != pd.Series(dy.index.to_period("M")).shift(1).to_numpy())]
     roll = rolling_pca(dy, 756, month_starts)
     ab = [pca_neutral_weights(pd.DataFrame(
         {pc: [roll.loc[d, f"{pc}_{t}"] for t in PCA_TENORS] for pc in ("PC1", "PC2", "PC3")},
         index=list(PCA_TENORS))) for d in roll.index]
     roll["a_2Y"], roll["b_10Y"] = zip(*ab)
-    # How fast does the PCA fly mean-revert in each trailing 3-year window?
+    # half-life of the PCA fly in each trailing 3-year window
     hl = []
     for d, (a_, b_) in zip(roll.index, ab):
         loc = y.index.get_loc(d)
@@ -123,7 +123,7 @@ def main(csv_paths: list[str]) -> None:
                            "2020-2024": hl_s.loc["2020":"2024"],
                            "2025 on": hl_s.loc["2025":]}.items()}
 
-    # 2. Backtests with the pre-committed parameters ---------------------------------------
+    # backtests with the fixed parameters
     base = Params()
     bts = {"PCA-weighted fly": run(y, base, PCA_TENORS),
            "50/50 fly": run(y, Params(weighting="5050"), PCA_TENORS)}
@@ -132,7 +132,7 @@ def main(csv_paths: list[str]) -> None:
     summary["params"] = base.__dict__
     summary["performance"] = {n: split_metrics(bt) for n, bt in bts.items()}
 
-    # 3. Is the PCA fly really neutral to level and slope, out of sample? ----------------
+    # is the PCA fly really neutral out of sample?
     summary["exposure"] = {}
     for n, bt in bts.items():
         summary["exposure"][n] = {
@@ -140,7 +140,7 @@ def main(csv_paths: list[str]) -> None:
             "holdout (2015 on)": exposure_regression(y, bt.loc[pd.Timestamp(DEV_END) + pd.Timedelta(days=1):]),
         }
 
-    # 4. Where does it make and lose money? ------------------------------------------------
+    # P&L by year and by episode
     yearly = pd.DataFrame({n: bt["pnl"].groupby(bt.index.year).sum() for n, bt in bts.items()})
     yearly.to_csv(OUT / "pnl_by_year.csv")
     episodes = {}
@@ -148,7 +148,7 @@ def main(csv_paths: list[str]) -> None:
         episodes[ep] = {n: bt.loc[s:e, "pnl"].sum() for n, bt in bts.items()}
     summary["episodes_pnl_bp"] = episodes
 
-    # 5. Sensitivity: costs, and parameters on the development period only ------------------
+    # sensitivity to costs and parameters
     cost_rows = {}
     for c in (0.0, 0.25, 0.5, 1.0):
         bt = run(y, Params(cost_bp=c), PCA_TENORS)
@@ -176,8 +176,8 @@ def main(csv_paths: list[str]) -> None:
     with open(OUT / "summary.json", "w") as f:
         json.dump(summary, f, indent=2, default=lambda o: float(o) if isinstance(o, (np.floating, np.integer)) else str(o))
 
-    from charts import make_all  # imported here so the numbers can be produced without matplotlib
-    make_all(y, full, roll, bts, gd, DEV_END)
+    from charts import make_all  # local import so the numbers still run without matplotlib
+    make_all(full, roll, bts, DEV_END)
     print(json.dumps(summary, indent=2, default=lambda o: round(float(o), 3) if isinstance(o, (np.floating, np.integer)) else str(o)))
 
 

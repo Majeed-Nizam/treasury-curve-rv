@@ -1,14 +1,8 @@
-"""Principal component analysis of daily yield-curve moves.
+"""PCA of daily yield changes.
 
-We run PCA on daily *changes* in yields, not on yield levels. Levels drift for
-decades (rates fell from ~8% in 1990 to ~0% in 2020), so their covariance is
-dominated by that trend. Daily changes are closer to stationary, and their
-covariance describes how the curve actually moves from one day to the next.
-
-The first three components have a standard reading:
-  PC1 "level":     all tenors move the same way (the whole curve shifts)
-  PC2 "slope":     short end and long end move in opposite directions
-  PC3 "curvature": the middle of the curve (the belly) moves against both ends
+Changes rather than levels, because levels drift for decades (about 8% in 1990
+to about 0% in 2020) and that trend would dominate the covariance.
+PC1 = level, PC2 = slope, PC3 = curvature.
 """
 from __future__ import annotations
 
@@ -20,16 +14,14 @@ import pandas as pd
 
 @dataclass
 class PCAResult:
-    loadings: pd.DataFrame      # rows = tenors, columns = PC1, PC2, PC3 (unit-length eigenvectors)
-    explained: pd.Series        # share of total variance explained by each component
-    eigenvalues: pd.Series      # variance of each component, in bp^2 per day
+    loadings: pd.DataFrame      # tenors x PCs, unit-length eigenvectors
+    explained: pd.Series        # share of variance
+    eigenvalues: pd.Series      # bp^2 per day
 
 
 def _orient(vecs: np.ndarray) -> np.ndarray:
-    """Eigenvectors are only defined up to sign. Fix the sign so that
-    PC1 > 0 means yields rose, PC2 > 0 means the curve steepened, and
-    PC3 > 0 means the belly rose relative to the wings. Without this the
-    components flip sign at random between estimation windows."""
+    # eigenvector signs are arbitrary and flip between windows, so pin them down
+    # (PC1 > 0 = yields up, PC2 > 0 = steeper, PC3 > 0 = belly up vs wings)
     v = vecs.copy()
     n = v.shape[0]
     mid = n // 2
@@ -43,16 +35,15 @@ def _orient(vecs: np.ndarray) -> np.ndarray:
 
 
 def pca(changes: pd.DataFrame, n_components: int = 3) -> PCAResult:
-    """PCA on a (days x tenors) table of daily yield changes in bp.
+    """PCA on a days x tenors table of daily changes in bp.
 
-    We use the covariance matrix rather than the correlation matrix because
-    every column is already in the same unit (bp), and the fact that some
-    tenors move more than others is information we want to keep.
+    Covariance rather than correlation, since everything is already in bp and
+    the difference in vol between tenors is information worth keeping.
     """
     x = changes.dropna()
     x = x - x.mean()
     cov = np.cov(x.to_numpy(), rowvar=False)
-    vals, vecs = np.linalg.eigh(cov)          # eigh: for symmetric matrices, ascending order
+    vals, vecs = np.linalg.eigh(cov)          # ascending order
     order = np.argsort(vals)[::-1]
     vals, vecs = vals[order], vecs[:, order]
     vecs = _orient(vecs[:, :n_components])
@@ -65,11 +56,7 @@ def pca(changes: pd.DataFrame, n_components: int = 3) -> PCAResult:
 
 
 def rolling_pca(changes: pd.DataFrame, window: int, dates: pd.DatetimeIndex) -> pd.DataFrame:
-    """Re-estimate PCA on the trailing `window` days at each date in `dates`.
-
-    Returns one row per date with the explained-variance shares and loadings,
-    which is how we check whether the factor structure is stable over time.
-    """
+    """PCA on the trailing `window` days at each date, to see if the factors are stable."""
     rows = []
     idx = changes.index
     for d in dates:

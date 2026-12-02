@@ -1,11 +1,7 @@
-"""Load US Treasury constant-maturity yields downloaded from FRED.
+"""Load FRED constant-maturity Treasury yields (DGS1, DGS2, ...) and convert to bp.
 
-FRED series DGS1, DGS2, ... are daily constant-maturity Treasury (CMT) yields in
-percent. CMT yields are interpolated by the Treasury from on-the-run securities,
-so they describe the curve well but are not prices you can trade directly.
-
-Everything downstream works in basis points (1bp = 0.01%), because that is the
-unit rates traders think in and the unit P&L is quoted in here.
+CMT yields are interpolated from on-the-run bonds, so they describe the curve
+well but aren't tradeable prices.
 """
 from __future__ import annotations
 
@@ -14,7 +10,7 @@ from typing import Iterable
 
 import pandas as pd
 
-# FRED series id -> tenor label used everywhere else in the code
+# FRED series -> tenor label
 SERIES = {
     "DGS3MO": "3M",
     "DGS1": "1Y",
@@ -27,15 +23,14 @@ SERIES = {
     "DGS30": "30Y",
 }
 
-# Tenors used for the PCA. 20Y and 30Y are left out on purpose: the 30Y was not
-# issued between 2002 and 2006, so it has a four-year hole in the data.
+# 20Y and 30Y left out of the PCA, the 30Y wasn't issued 2002-2006
 PCA_TENORS = ("1Y", "2Y", "3Y", "5Y", "7Y", "10Y")
 
 
 def _read_one(path: Path) -> pd.DataFrame:
-    # Older FRED files mark missing days with "."; newer ones leave the cell empty.
+    # older FRED files use "." for missing days, newer ones leave it empty
     df = pd.read_csv(path, na_values=[".", ""])
-    date_col = df.columns[0]  # "DATE" or "observation_date" depending on vintage
+    date_col = df.columns[0]  # "DATE" or "observation_date" depending on the file
     df[date_col] = pd.to_datetime(df[date_col])
     df = df.set_index(date_col).sort_index()
     df.index.name = "date"
@@ -43,10 +38,7 @@ def _read_one(path: Path) -> pd.DataFrame:
 
 
 def load_fred(paths: str | Path | Iterable[str | Path]) -> pd.DataFrame:
-    """Read one combined FRED CSV or several single-series CSVs.
-
-    Returns yields in basis points, one column per tenor ("1Y", "2Y", ...).
-    """
+    """One combined FRED CSV or several single-series ones -> yields in bp by tenor."""
     if isinstance(paths, (str, Path)):
         paths = [paths]
     frames = [_read_one(Path(p)) for p in paths]
@@ -62,7 +54,7 @@ def load_fred(paths: str | Path | Iterable[str | Path]) -> pd.DataFrame:
 
 def curve_panel(yields_bp: pd.DataFrame, tenors: Iterable[str] = PCA_TENORS,
                 start: str | None = "1990-01-01", end: str | None = None) -> pd.DataFrame:
-    """Keep the chosen tenors and only the days where every one of them is quoted."""
+    """Chosen tenors, only on days where all of them are quoted."""
     tenors = list(tenors)
     missing = [t for t in tenors if t not in yields_bp.columns]
     if missing:

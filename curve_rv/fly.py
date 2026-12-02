@@ -1,23 +1,8 @@
-"""2s5s10s butterfly construction.
+"""2s5s10s butterfly, tracked as F = y5 - a*y2 - b*y10 in bp.
 
-A butterfly ("fly") is a three-leg trade on the curve: the belly (5Y) against
-the two wings (2Y and 10Y). We track it as a yield spread in bp:
-
-    F = y5 - a * y2 - b * y10
-
-Receiving the fly (betting F falls) means buying the 5Y bond and selling a and b
-units of the 2Y and 10Y, where units are DV01 (the dollar P&L of a position for
-a 1bp move in its yield). With $1 of DV01 on the belly, a 1bp fall in F makes $1.
-
-The whole question is how to choose a and b.
-
-* The textbook "50/50" fly uses a = b = 0.5. It is simple, but it is usually not
-  neutral to the other curve moves: if the curve steepens, the 50/50 fly moves too,
-  so a position in it is partly a hidden bet on the slope of the curve.
-
-* The PCA-weighted fly picks a and b so that F has zero exposure to PC1 (level)
-  and PC2 (slope). What is left is mostly PC3 (curvature) plus noise, which is
-  the thing we actually want to trade.
+a and b are DV01 per $1 of 5Y DV01, so a 1bp move in F is $1 of P&L.
+The 50/50 fly (a = b = 0.5) still moves with level and slope. The PCA fly picks
+a and b so F has no PC1 or PC2 exposure, which leaves mostly curvature.
 """
 from __future__ import annotations
 
@@ -28,14 +13,10 @@ LEGS = ("2Y", "5Y", "10Y")  # (short wing, belly, long wing)
 
 
 def pca_neutral_weights(loadings: pd.DataFrame, legs=LEGS) -> tuple[float, float]:
-    """Solve for (a, b) so that the fly has zero PC1 and PC2 exposure.
+    """(a, b) that give the fly zero PC1 and PC2 exposure.
 
-    A move of one unit of PCj changes each tenor's yield by its loading e_j(tenor).
-    The fly moves by  e_j(belly) - a*e_j(short) - b*e_j(long).  Setting that to zero
-    for j = 1 and j = 2 gives two linear equations in two unknowns:
-
-        [e1(short) e1(long)] [a]   [e1(belly)]
-        [e2(short) e2(long)] [b] = [e2(belly)]
+    The fly's exposure to PCj is e_j(belly) - a*e_j(short) - b*e_j(long), so
+    setting it to zero for j = 1, 2 is a 2x2 linear system.
     """
     short, belly, long_ = legs
     m = np.array([
@@ -53,18 +34,16 @@ def fly_level(yields_bp: pd.DataFrame, a: float, b: float, legs=LEGS) -> pd.Seri
 
 
 def fly_exposures(loadings: pd.DataFrame, a: float, b: float, legs=LEGS) -> pd.Series:
-    """Exposure of the fly to each principal component (bp of fly per unit of PC)."""
+    """bp of fly move per unit of each PC."""
     short, belly, long_ = legs
     return loadings.loc[belly] - a * loadings.loc[short] - b * loadings.loc[long_]
 
 
 def half_life(fly: pd.Series) -> float:
-    """Rough mean-reversion half-life of the fly, in trading days.
+    """Mean-reversion half-life in trading days (inf if there's no pull back).
 
-    Fits an AR(1) in difference form,  dF_t = c + phi * F_{t-1} + noise,  by OLS.
-    If phi < 0 the fly is pulled back towards its mean, and deviations halve in
-    ln(2) / -ln(1 + phi) days. If phi >= 0 there is no measurable pull (returns inf).
-    Short samples bias phi towards more reversion, so treat the number as indicative.
+    OLS fit of dF_t = c + phi*F_{t-1}, half-life = ln2 / -ln(1 + phi).
+    Biased towards faster reversion on short samples, so it's a rough number.
     """
     f = fly.dropna()
     d = f.diff().iloc[1:]
